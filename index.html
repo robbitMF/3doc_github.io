@@ -60,6 +60,10 @@
         <label>粗さ <input type="range" id="roughIn" min="0" max="1" step="0.01"></label>
         <label>不透明度 <input type="range" id="alphaIn" min="0" max="1" step="0.01" value="1"></label>
       </div>
+      <div class="row">
+        <label><input type="checkbox" id="useBaseTex" checked> 色テクスチャを使う</label>
+        <label><input type="checkbox" id="useMRTex" checked> メタル/粗さテクスチャを使う</label>
+      </div>
       <div class="row" id="presetRow"></div>
     </details>
 
@@ -171,8 +175,14 @@
       metal: m.pbrMetallicRoughness.metallicFactor,
       rough: m.pbrMetallicRoughness.roughnessFactor,
       emis: [...m.emissiveFactor],
-      alphaMode: m.getAlphaMode ? m.getAlphaMode() : 'OPAQUE'
+      alphaMode: m.getAlphaMode ? m.getAlphaMode() : 'OPAQUE',
+      baseTex: m.pbrMetallicRoughness.baseColorTexture ? m.pbrMetallicRoughness.baseColorTexture.texture : null,
+      mrTex: m.pbrMetallicRoughness.metallicRoughnessTexture ? m.pbrMetallicRoughness.metallicRoughnessTexture.texture : null
     }));
+    console.table(mats.map((m, i) => ({
+      name: m.name, baseTexture: !!originals[i].baseTex, metalRoughTexture: !!originals[i].mrTex,
+      metal: originals[i].metal, rough: originals[i].rough
+    })));
     const sel = $('matSel');
     sel.innerHTML = '<option value="all">すべて</option>';
     mats.forEach((m, i) => {
@@ -210,6 +220,18 @@
   $('roughIn').oninput = e => targets().forEach(m => m.pbrMetallicRoughness.setRoughnessFactor(parseFloat(e.target.value)));
   $('alphaIn').oninput = e => setAlpha(parseFloat(e.target.value));
 
+  function setTex(kind, on) {
+    const mats = viewer.model.materials;
+    targets().forEach(m => {
+      const o = originals[mats.indexOf(m)];
+      const info = kind === 'base' ? m.pbrMetallicRoughness.baseColorTexture : m.pbrMetallicRoughness.metallicRoughnessTexture;
+      const tex = kind === 'base' ? o.baseTex : o.mrTex;
+      if (info) info.setTexture(on ? tex : null);
+    });
+  }
+  $('useBaseTex').onchange = e => setTex('base', e.target.checked);
+  $('useMRTex').onchange = e => setTex('mr', e.target.checked);
+
   function setAlpha(a) {
     const mats = viewer.model.materials;
     targets().forEach(m => {
@@ -230,7 +252,10 @@
       m.pbrMetallicRoughness.setRoughnessFactor(o.rough);
       m.setEmissiveFactor(o.emis);
       m.setAlphaMode(o.alphaMode);
+      if (m.pbrMetallicRoughness.baseColorTexture) m.pbrMetallicRoughness.baseColorTexture.setTexture(o.baseTex);
+      if (m.pbrMetallicRoughness.metallicRoughnessTexture) m.pbrMetallicRoughness.metallicRoughnessTexture.setTexture(o.mrTex);
     });
+    $('useBaseTex').checked = true; $('useMRTex').checked = true;
     syncUI();
   }
 
