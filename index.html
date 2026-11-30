@@ -4,84 +4,269 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>3D Viewer</title>
+<!-- 背景透過のため color-scheme は指定しない -->
 <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
 <style>
-  html, body { margin: 0; height: 100%; font-family: sans-serif; background: #f4f4f4; }
+  html, body { margin: 0; height: 100%; background: transparent; font-family: sans-serif; font-size: 13px; color: #222; }
   .wrap { display: flex; flex-direction: column; height: 100%; }
-  model-viewer { flex: 1; width: 100%; min-height: 0; background: linear-gradient(#fff, #dde3ea); --poster-color: transparent; }
-  .controls { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; background: #fff; border-top: 1px solid #ccc; }
-  .controls button { padding: 6px 12px; border: 1px solid #888; border-radius: 6px; background: #fff; cursor: pointer; font-size: 14px; }
-  .controls button.active { background: #2a6df4; color: #fff; border-color: #2a6df4; }
-  .controls .sep { width: 1px; background: #ccc; margin: 0 4px; }
-  #msg { padding: 4px 8px; font-size: 12px; color: #666; }
+  model-viewer { flex: 1; width: 100%; min-height: 0; background: transparent; --poster-color: transparent; }
+  .panel { background: rgba(255,255,255,.88); border: 1px solid rgba(0,0,0,.15); border-radius: 8px; margin: 6px; padding: 6px 8px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
+  .row label { display: flex; align-items: center; gap: 4px; }
+  button, select { padding: 5px 10px; border: 1px solid #888; border-radius: 6px; background: #fff; cursor: pointer; font-size: 13px; }
+  button.active { background: #2a6df4; color: #fff; border-color: #2a6df4; }
+  input[type=range] { vertical-align: middle; }
+  #seek { flex: 1; min-width: 120px; }
+  #time { font-variant-numeric: tabular-nums; min-width: 90px; text-align: right; }
+  details summary { cursor: pointer; font-weight: bold; }
+  #msg { color: #666; font-size: 12px; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <!-- src は ?model=xxx.glb で上書き可能。デフォルトは models/model.glb -->
   <model-viewer id="viewer"
     src="models/model.glb"
     camera-controls
     auto-rotate
     shadow-intensity="1"
     animation-crossfade-duration="300"
+    tone-mapping="neutral"
     autoplay
     alt="3Dモデル">
   </model-viewer>
-  <div id="msg">読み込み中...</div>
-  <div class="controls" id="controls"></div>
+
+  <div class="panel">
+    <div id="msg">読み込み中...</div>
+
+    <!-- アニメーション切替 + 再生操作 -->
+    <div class="row" id="animButtons"></div>
+    <div class="row">
+      <button id="playBtn">一時停止</button>
+      <input type="range" id="seek" min="0" max="1" step="0.001" value="0">
+      <span id="time">0.00 / 0.00</span>
+      <button id="rotBtn">回転 ON/OFF</button>
+    </div>
+
+    <!-- マテリアル -->
+    <details>
+      <summary>マテリアル</summary>
+      <div class="row">
+        <label>対象 <select id="matSel"></select></label>
+        <label>色 <input type="color" id="colorIn" value="#ffffff"></label>
+        <label>発光色 <input type="color" id="emisIn" value="#000000"></label>
+      </div>
+      <div class="row">
+        <label>メタル <input type="range" id="metalIn" min="0" max="1" step="0.01"></label>
+        <label>粗さ <input type="range" id="roughIn" min="0" max="1" step="0.01"></label>
+        <label>不透明度 <input type="range" id="alphaIn" min="0" max="1" step="0.01" value="1"></label>
+      </div>
+      <div class="row" id="presetRow"></div>
+    </details>
+
+    <!-- ライティング / 表現 -->
+    <details>
+      <summary>ライティング・トーン</summary>
+      <div class="row">
+        <label>環境光
+          <select id="envSel">
+            <option value="neutral">neutral</option>
+            <option value="legacy">legacy</option>
+          </select>
+        </label>
+        <label>トーンマップ
+          <select id="toneSel">
+            <option value="neutral">neutral</option>
+            <option value="agx">agx</option>
+            <option value="aces">aces</option>
+          </select>
+        </label>
+        <label>露出 <input type="range" id="expIn" min="0.2" max="3" step="0.05" value="1"></label>
+        <label>影 <input type="range" id="shadowIn" min="0" max="2" step="0.05" value="1"></label>
+      </div>
+    </details>
+  </div>
 </div>
 
 <script>
-  const viewer = document.getElementById('viewer');
-  const controls = document.getElementById('controls');
-  const msg = document.getElementById('msg');
-
-  // URLパラメータでモデル指定: index.html?model=models/robot.glb
+  const $ = id => document.getElementById(id);
+  const viewer = $('viewer');
   const params = new URLSearchParams(location.search);
   if (params.get('model')) viewer.src = params.get('model');
 
-  function makeButton(label, onClick) {
-    const b = document.createElement('button');
-    b.textContent = label;
-    b.addEventListener('click', onClick);
-    controls.appendChild(b);
-    return b;
+  /* ---------- 色変換 (sRGB hex <-> linear RGBA) ---------- */
+  const toLin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const toSrgb = v => { const s = v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+                        return Math.round(Math.min(1, Math.max(0, s)) * 255); };
+  function hexToLinear(hex, a = 1) {
+    const n = parseInt(hex.slice(1), 16);
+    return [toLin((n >> 16) & 255), toLin((n >> 8) & 255), toLin(n & 255), a];
+  }
+  function linearToHex(c) {
+    return '#' + [c[0], c[1], c[2]].map(v => toSrgb(v).toString(16).padStart(2, '0')).join('');
   }
 
-  viewer.addEventListener('load', () => {
-    controls.innerHTML = '';
-    const anims = viewer.availableAnimations || [];
-    msg.textContent = anims.length ? '' : 'このモデルにはアニメーションがありません';
+  /* ---------- 読み込み後の初期化 ---------- */
+  let originals = [];
+  let isPlaying = true;
 
-    // アニメーション切替ボタン(モデルから自動生成)
-    const animButtons = anims.map(name =>
-      makeButton(name, () => {
+  viewer.addEventListener('load', () => {
+    setupAnimations();
+    setupMaterials();
+  });
+  viewer.addEventListener('error', () => { $('msg').textContent = 'モデルの読み込みに失敗しました(パスを確認してください)'; });
+
+  /* ---------- アニメーション ---------- */
+  function setupAnimations() {
+    const box = $('animButtons');
+    box.innerHTML = '';
+    const anims = viewer.availableAnimations || [];
+    $('msg').textContent = anims.length ? '' : 'このモデルにはアニメーションがありません';
+    const btns = anims.map(name => {
+      const b = document.createElement('button');
+      b.textContent = name;
+      b.onclick = () => {
         viewer.animationName = name;
         viewer.play();
-        animButtons.forEach(b => b.classList.toggle('active', b.textContent === name));
-      })
-    );
-    if (anims.length) {
-      viewer.animationName = anims[0];
-      animButtons[0].classList.add('active');
-      viewer.play();
-    }
-
-    // 共通操作
-    const sep = document.createElement('div'); sep.className = 'sep'; controls.appendChild(sep);
-    const pp = makeButton('一時停止', () => {
-      if (viewer.paused) { viewer.play(); pp.textContent = '一時停止'; }
-      else { viewer.pause(); pp.textContent = '再生'; }
+        isPlaying = true; $('playBtn').textContent = '一時停止';
+        btns.forEach(x => x.classList.toggle('active', x === b));
+      };
+      box.appendChild(b);
+      return b;
     });
-    makeButton('回転 ON/OFF', () => {
-      viewer.autoRotate = !viewer.autoRotate;
-    });
-  });
+    if (anims.length) { viewer.animationName = anims[0]; btns[0].classList.add('active'); viewer.play(); }
+  }
 
-  viewer.addEventListener('error', () => {
-    msg.textContent = 'モデルの読み込みに失敗しました(パスを確認してください)';
+  $('playBtn').onclick = () => {
+    if (isPlaying) { viewer.pause(); isPlaying = false; $('playBtn').textContent = '再生'; }
+    else { viewer.play(); isPlaying = true; $('playBtn').textContent = '一時停止'; }
+  };
+  $('rotBtn').onclick = () => { viewer.autoRotate = !viewer.autoRotate; };
+
+  /* シークバー */
+  const seek = $('seek');
+  let dragging = false, wasPlaying = false;
+  seek.addEventListener('pointerdown', () => { dragging = true; wasPlaying = isPlaying; viewer.pause(); });
+  seek.addEventListener('input', () => { viewer.currentTime = parseFloat(seek.value); updateTime(); });
+  const endDrag = () => { if (!dragging) return; dragging = false; if (wasPlaying) viewer.play(); };
+  seek.addEventListener('pointerup', endDrag);
+  seek.addEventListener('pointercancel', endDrag);
+  seek.addEventListener('change', endDrag);
+
+  function updateTime() {
+    $('time').textContent = viewer.currentTime.toFixed(2) + ' / ' + (viewer.duration || 0).toFixed(2);
+  }
+  (function loop() {
+    const d = viewer.duration || 0;
+    if (parseFloat(seek.max) !== d && d > 0) seek.max = d;
+    if (!dragging) seek.value = viewer.currentTime;
+    updateTime();
+    requestAnimationFrame(loop);
+  })();
+
+  /* ---------- マテリアル ---------- */
+  function setupMaterials() {
+    const mats = viewer.model ? viewer.model.materials : [];
+    originals = mats.map(m => ({
+      base: [...m.pbrMetallicRoughness.baseColorFactor],
+      metal: m.pbrMetallicRoughness.metallicFactor,
+      rough: m.pbrMetallicRoughness.roughnessFactor,
+      emis: [...m.emissiveFactor],
+      alphaMode: m.getAlphaMode ? m.getAlphaMode() : 'OPAQUE'
+    }));
+    const sel = $('matSel');
+    sel.innerHTML = '<option value="all">すべて</option>';
+    mats.forEach((m, i) => {
+      const o = document.createElement('option');
+      o.value = i; o.textContent = (m.name || 'material') + ' #' + i;
+      sel.appendChild(o);
+    });
+    buildPresets();
+    syncUI();
+  }
+
+  const targets = () => {
+    const mats = viewer.model ? viewer.model.materials : [];
+    const v = $('matSel').value;
+    return v === 'all' ? mats : [mats[parseInt(v)]];
+  };
+
+  function syncUI() {
+    const t = targets()[0]; if (!t) return;
+    const p = t.pbrMetallicRoughness;
+    $('colorIn').value = linearToHex(p.baseColorFactor);
+    $('emisIn').value = linearToHex(t.emissiveFactor);
+    $('metalIn').value = p.metallicFactor;
+    $('roughIn').value = p.roughnessFactor;
+    $('alphaIn').value = p.baseColorFactor[3];
+  }
+  $('matSel').onchange = syncUI;
+
+  $('colorIn').oninput = e => targets().forEach(m => {
+    const a = m.pbrMetallicRoughness.baseColorFactor[3];
+    m.pbrMetallicRoughness.setBaseColorFactor(hexToLinear(e.target.value, a));
   });
+  $('emisIn').oninput = e => targets().forEach(m => m.setEmissiveFactor(hexToLinear(e.target.value).slice(0, 3)));
+  $('metalIn').oninput = e => targets().forEach(m => m.pbrMetallicRoughness.setMetallicFactor(parseFloat(e.target.value)));
+  $('roughIn').oninput = e => targets().forEach(m => m.pbrMetallicRoughness.setRoughnessFactor(parseFloat(e.target.value)));
+  $('alphaIn').oninput = e => setAlpha(parseFloat(e.target.value));
+
+  function setAlpha(a) {
+    const mats = viewer.model.materials;
+    targets().forEach(m => {
+      const i = mats.indexOf(m);
+      const c = [...m.pbrMetallicRoughness.baseColorFactor]; c[3] = a;
+      m.pbrMetallicRoughness.setBaseColorFactor(c);
+      if (a < 1) m.setAlphaMode('BLEND');
+      else m.setAlphaMode(originals[i].alphaMode);
+    });
+  }
+
+  function resetMaterials() {
+    const mats = viewer.model.materials;
+    targets().forEach(m => {
+      const o = originals[mats.indexOf(m)];
+      m.pbrMetallicRoughness.setBaseColorFactor(o.base);
+      m.pbrMetallicRoughness.setMetallicFactor(o.metal);
+      m.pbrMetallicRoughness.setRoughnessFactor(o.rough);
+      m.setEmissiveFactor(o.emis);
+      m.setAlphaMode(o.alphaMode);
+    });
+    syncUI();
+  }
+
+  /* プリセット(質感の切替) */
+  function buildPresets() {
+    const row = $('presetRow');
+    row.innerHTML = '';
+    const presets = {
+      '元に戻す': resetMaterials,
+      'マット': () => setPBR(0, 1),
+      '光沢': () => setPBR(0, 0.15),
+      'メタル': () => setPBR(1, 0.25),
+      '半透明': () => { setAlpha(0.4); syncUI(); },
+      '発光': () => {
+        targets().forEach(m => m.setEmissiveFactor(m.pbrMetallicRoughness.baseColorFactor.slice(0, 3)));
+        syncUI();
+      }
+    };
+    Object.entries(presets).forEach(([name, fn]) => {
+      const b = document.createElement('button');
+      b.textContent = name; b.onclick = fn; row.appendChild(b);
+    });
+  }
+  function setPBR(metal, rough) {
+    targets().forEach(m => {
+      m.pbrMetallicRoughness.setMetallicFactor(metal);
+      m.pbrMetallicRoughness.setRoughnessFactor(rough);
+    });
+    syncUI();
+  }
+
+  /* ---------- ライティング ---------- */
+  $('envSel').onchange = e => { viewer.environmentImage = e.target.value; };
+  $('toneSel').onchange = e => { viewer.toneMapping = e.target.value; };
+  $('expIn').oninput = e => { viewer.exposure = parseFloat(e.target.value); };
+  $('shadowIn').oninput = e => { viewer.shadowIntensity = parseFloat(e.target.value); };
 </script>
 </body>
 </html>
