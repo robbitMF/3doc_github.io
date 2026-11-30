@@ -157,15 +157,20 @@
   seek.addEventListener('change', endDrag);
 
   function updateTime() {
-    $('time').textContent = viewer.currentTime.toFixed(2) + ' / ' + (viewer.duration || 0).toFixed(2);
+    const t = Number(viewer.currentTime) || 0;
+    const d = Number(viewer.duration) || 0;
+    $('time').textContent = t.toFixed(2) + ' / ' + d.toFixed(2);
   }
-  (function loop() {
-    const d = viewer.duration || 0;
-    if (parseFloat(seek.max) !== d && d > 0) seek.max = d;
-    if (!dragging) seek.value = viewer.currentTime;
-    updateTime();
+  function loop() {
+    try {
+      const d = Number(viewer.duration) || 0;
+      if (d > 0 && parseFloat(seek.max) !== d) seek.max = d;
+      if (!dragging) seek.value = Number(viewer.currentTime) || 0;
+      updateTime();
+    } catch (e) { console.warn(e); }
     requestAnimationFrame(loop);
-  })();
+  }
+  requestAnimationFrame(loop);
 
   /* ---------- マテリアル ---------- */
   function setupMaterials() {
@@ -194,11 +199,11 @@
     syncUI();
   }
 
-  const targets = () => {
+  function targets() {
     const mats = viewer.model ? viewer.model.materials : [];
     const v = $('matSel').value;
     return v === 'all' ? mats : [mats[parseInt(v)]];
-  };
+  }
 
   function syncUI() {
     const t = targets()[0]; if (!t) return;
