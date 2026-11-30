@@ -20,6 +20,7 @@
   #time { font-variant-numeric: tabular-nums; min-width: 90px; text-align: right; }
   details summary { cursor: pointer; font-weight: bold; }
   #msg { color: #666; font-size: 12px; }
+  body.bg-white, body.bg-white model-viewer { background: #fff; --poster-color: #fff; }
 </style>
 </head>
 <body>
@@ -86,6 +87,7 @@
         </label>
         <label>露出 <input type="range" id="expIn" min="0.2" max="3" step="0.05" value="1"></label>
         <label>影 <input type="range" id="shadowIn" min="0" max="2" step="0.05" value="1"></label>
+        <label><input type="checkbox" id="bgTrans" checked> 背景を透過</label>
       </div>
     </details>
   </div>
@@ -297,6 +299,7 @@
   $('toneSel').onchange = e => { viewer.toneMapping = e.target.value; };
   $('expIn').oninput = e => { viewer.exposure = parseFloat(e.target.value); };
   $('shadowIn').oninput = e => { viewer.shadowIntensity = parseFloat(e.target.value); };
+  $('bgTrans').onchange = e => { document.body.classList.toggle('bg-white', !e.target.checked); };
 </script>
 </body>
 </html>
